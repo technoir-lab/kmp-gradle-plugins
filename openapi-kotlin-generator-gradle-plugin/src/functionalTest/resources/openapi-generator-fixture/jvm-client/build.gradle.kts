@@ -18,6 +18,11 @@ kotlin {
     }
 }
 
+// The tests pass expressions with unused results to assertThatThrownBy.
+tasks.compileTestKotlin {
+    compilerOptions.freeCompilerArgs.add("-Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:disabled")
+}
+
 dependencies {
     implementation(platform(libs.ktor.bom))
     implementation(libs.ktor.client.core)

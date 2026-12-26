@@ -58,21 +58,27 @@ jobs:
       - name: Set up KMP
         uses: technoir-lab/actions/setup-kotlin-multiplatform@v1.2.1
 
+      # Build from a short directory to keep linker paths below MAX_PATH. A drive alias doesn't help:
+      # JDK 24 and later resolve it to the real path.
       - name: Build with Gradle on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          if (Test-Path 'W:\') {
-            throw 'W: is already in use'
-          }
-
-          subst W: "$env:GITHUB_WORKSPACE"
+          git worktree add --detach D:\w HEAD
           if ($LASTEXITCODE -ne 0) {
-            throw 'Failed to mount the workspace as W:'
+            throw 'Failed to create the D:\w worktree'
           }
 
-          Set-Location 'W:\'
-          .\gradlew.bat build --no-daemon --project-cache-dir "$env:GITHUB_WORKSPACE\.gradle"
+          Set-Location 'D:\w'
+          .\gradlew.bat build --no-daemon
+          $buildExitCode = $LASTEXITCODE
+
+          # Copy test results to the workspace for the test report. Robocopy exit codes below 8 mean success.
+          robocopy 'D:\w' "$env:GITHUB_WORKSPACE" 'TEST-*.xml' /S /NFL /NDL /NJH /NJS
+          if ($LASTEXITCODE -ge 8) {
+            throw 'Failed to copy test results'
+          }
+          exit $buildExitCode
 
       - name: Build with Gradle
         if: runner.os != 'Windows'
