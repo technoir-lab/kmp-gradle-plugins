@@ -661,6 +661,44 @@ class CMakeImportPluginFunctionalTest {
     }
 
     @Test
+    fun `MinGW executable links the static archive of a project that also installs a shared library`() {
+        val project = gradleRunner.root.project("kmp-application")
+        val cmakeLists = gradleRunner.root.dir / "cmake/CMakeLists.txt"
+        cmakeLists.appendText(
+            """
+            
+            add_library(hello_shared SHARED src/hello_debug.c src/hello.cpp)
+            target_include_directories(hello_shared PRIVATE include src)
+            set_target_properties(hello_shared PROPERTIES OUTPUT_NAME hello)
+            add_dependencies(hello hello_shared)
+            install(TARGETS hello_shared)
+            """.trimIndent(),
+        )
+        val linkTask = ":kmp-application:linkDebugExecutableMingwX64"
+
+        val result = gradleRunner.build(linkTask)
+
+        assertThat(result.task(linkTask)?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+        assertThat(project.buildDir / "outputs/cmake/mingwX64/lib/libhello.dll.a").exists()
+        val definition = project.buildDir / "generated/cmake/mingwX64/cmake.def"
+        assertThat(definition)
+            .content()
+            .contains("staticLibraries = libhello.a\n")
+    }
+
+    @Test
+    fun `definition generation rejects a MinGW project that installs only a shared library`() {
+        val project = gradleRunner.root.project("kmp-application")
+        val cmakeLists = gradleRunner.root.dir / "cmake/CMakeLists.txt"
+        cmakeLists.replaceText("add_library(hello STATIC", "add_library(hello SHARED")
+
+        val result = gradleRunner.build(":kmp-application:cmakeGenerateCInteropDefinitionMingwX64", expectFailure = true)
+
+        assertThat(project.buildDir / "outputs/cmake/mingwX64/lib/libhello.dll.a").exists()
+        assertThat(result.output).contains("CMake project must install exactly one static archive to")
+    }
+
+    @Test
     fun `Linux executable links with compiler-driver options converted for the linker`() {
         val project = gradleRunner.root.project("kmp-application")
         val pkgConfigFile = gradleRunner.root.dir / "cmake/hello.pc"

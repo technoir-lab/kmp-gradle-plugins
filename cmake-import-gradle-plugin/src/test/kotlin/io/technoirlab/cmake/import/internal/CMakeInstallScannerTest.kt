@@ -85,6 +85,17 @@ class CMakeInstallScannerTest {
     }
 
     @Test
+    fun `ignores MinGW import libraries`() {
+        val libraryDirectory = (installDirectory / "lib").createDirectories()
+        val staticArchive = (libraryDirectory / "libhello.a").createFile()
+        (libraryDirectory / "libhello.dll.a").createFile()
+
+        val output = scanner.scan(installDirectory)
+
+        assertThat(output.archives).containsExactly(staticArchive)
+    }
+
+    @Test
     fun `finds lowercase and uppercase pkg-config suffixes recursively`() {
         val libraryDirectory = (installDirectory / "lib").createDirectories()
         val pkgConfigDirectory = (libraryDirectory / "pkgconfig").createDirectories()
