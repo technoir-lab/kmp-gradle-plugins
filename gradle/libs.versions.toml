@@ -1,5 +1,5 @@
 [versions]
-android-gradle-plugin = "9.4.1"
+android-gradle-plugin = "9.5.3"
 android-test-result-proto = "1.0.7"
 assertj = "3.27.7"
 google-api-client = "2.9.4"
