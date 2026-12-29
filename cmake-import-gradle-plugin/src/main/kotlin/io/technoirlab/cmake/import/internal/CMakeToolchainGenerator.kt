@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.konan.target.Configurables
 import org.jetbrains.kotlin.konan.target.Family
 import org.jetbrains.kotlin.konan.target.HostManager
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import org.jetbrains.kotlin.konan.target.MingwConfigurables
 import org.jetbrains.kotlin.konan.target.withoutVendor
 import java.io.File
 import kotlin.io.path.Path
@@ -31,6 +32,9 @@ internal class CMakeToolchainGenerator(
         ).portablePathString()
         val androidConfigurables = configurables as? AndroidConfigurables
         val androidApi = androidConfigurables?.let { cCommand.androidApi() }
+        val usesMingwEmulatedTls = (configurables as? MingwConfigurables)?.usesEmulatedTls() ?: false
+        val tlsCompilerArguments = if (usesMingwEmulatedTls) listOf(EMULATED_TLS_ARGUMENT) else emptyList()
+        val tlsLinkArguments = if (usesMingwEmulatedTls) listOf(STATIC_WINPTHREAD_ARGUMENT) else emptyList()
         val toolchain = CMakeToolchain(
             target = configurables.target,
             targetTriple = configurables.targetTriple.toString(),
@@ -40,13 +44,13 @@ internal class CMakeToolchainGenerator(
             findRoots = listOf(sysroot, Path(configurables.absoluteTargetToolchain).portablePathString()).distinct(),
             cCompiler = CMakeCompilerDriverSettings(
                 command = Path(cCommand.first().withExecutableSuffix()).portablePathString(),
-                arguments = cCommand.drop(1),
-                linkArguments = configurables.compilerDriverRuntimeLinkArguments(cxx = false),
+                arguments = cCommand.drop(1) + tlsCompilerArguments,
+                linkArguments = configurables.compilerDriverRuntimeLinkArguments(cxx = false) + tlsLinkArguments,
             ),
             cxxCompiler = CMakeCompilerDriverSettings(
                 command = Path(cxxCommand.first().withExecutableSuffix()).portablePathString(),
-                arguments = cxxCommand.drop(1),
-                linkArguments = configurables.compilerDriverRuntimeLinkArguments(cxx = true),
+                arguments = cxxCommand.drop(1) + tlsCompilerArguments,
+                linkArguments = configurables.compilerDriverRuntimeLinkArguments(cxx = true) + tlsLinkArguments,
             ),
             archiver = Path(clang.llvmAr().first().withExecutableSuffix()).portablePathString(),
             compilerDriverLinker = configurables.compilerDriverLinker(),
@@ -212,6 +216,13 @@ internal class CMakeToolchainGenerator(
         runtimeOption != null && (cxx || !runtimeOption.isCxxOnly)
     }
 
+    /**
+     * Kotlin/Native's MinGW binaries and `libstdc++` use emulated thread-local storage, but Clang defaults to native TLS
+     * for MinGW. Kotlin/Native selects the model in `clangFlags`, which [ClangArgs] doesn't include. Android needs no
+     * equivalent, because Clang already defaults to emulated TLS for its target triples.
+     */
+    private fun MingwConfigurables.usesEmulatedTls(): Boolean = EMULATED_TLS_ARGUMENT in clangFlags
+
     private fun AndroidConfigurables.androidExecutableLinker(api: String): CMakeExecutableLinker {
         val compilerDriverTriple = when (target) {
             KonanTarget.ANDROID_ARM32 -> "armv7a-linux-androideabi"
@@ -301,6 +312,12 @@ internal class CMakeToolchainGenerator(
         const val ISYSROOT_ARGUMENT = "-isysroot"
         const val ANDROID_API_ARGUMENT = "-D__ANDROID_API__="
         const val SAFE_COMMAND_LINE_CHARACTERS = "_@%+=:,./-"
+        const val EMULATED_TLS_ARGUMENT = "-femulated-tls"
+
+        // The emulated TLS runtime in libgcc needs winpthread, which Clang doesn't link by default. Naming the static archive
+        // keeps CMake's executables, such as feature checks, independent of the winpthread DLL. CMake places this option before
+        // the objects, so GNU ld, which reads archives in order, would drop the archive unless it is linked whole.
+        const val STATIC_WINPTHREAD_ARGUMENT = "-Wl,--whole-archive,-l:libwinpthread.a,--no-whole-archive"
         const val LINKER_PROPERTY = "linker"
         const val KOTLIN_NATIVE_LINKER_TYPE = "kotlin_native"
         val LINKER_TARGET_FAMILIES = setOf(Family.LINUX, Family.MINGW)

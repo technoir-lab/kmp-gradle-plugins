@@ -576,6 +576,91 @@ class CMakeImportPluginFunctionalTest {
     }
 
     @Test
+    fun `thread-local storage is shared between Kotlin C and C++ code`() {
+        val cmakeDirectory = gradleRunner.root.dir / "cmake"
+        (cmakeDirectory / "include/hello.h").replaceText(
+            "void hello(void);",
+            """
+            void hello(void);
+            
+            extern __thread int hello_count;
+            """.trimIndent(),
+        )
+        (cmakeDirectory / "src/hello_debug.c").appendText(
+            """
+            
+            __thread int hello_count = 0;
+            
+            """.trimIndent(),
+        )
+        val source = cmakeDirectory / "src/hello.cpp"
+        source.replaceText(
+            "#include <iostream>",
+            """
+            #include <iostream>
+            #include <mutex>
+            """.trimIndent(),
+        )
+        source.replaceText(
+            "void hello(void) {",
+            """
+            void hello(void) {
+                static std::once_flag once;
+                std::call_once(once, [] { hello_count += 42; });
+            """.trimIndent(),
+        )
+        val main = gradleRunner.root.dir / "kmp-application/src/nativeMain/kotlin/kmp/application/Main.kt"
+        main.replaceText(
+            "import kmp.application.cmake.hello as nativeHello",
+            """
+            import kmp.application.cmake.hello_count
+            import kmp.application.cmake.hello as nativeHello
+            """.trimIndent(),
+        )
+        main.replaceText(
+            "fun main() {",
+            $$"""
+            fun main() {
+                nativeHello()
+                println("Count: $hello_count")
+            """.trimIndent(),
+        )
+        val mingwLinkTask = ":kmp-application:linkDebugExecutableMingwX64"
+
+        val result = gradleRunner.build(":kmp-application:runDebugExecutable${hostTargetSuffix()}", mingwLinkTask)
+
+        assertThat(result.output).contains("Count: 42")
+        assertThat(result.task(mingwLinkTask)?.outcome).isEqualTo(TaskOutcome.SUCCESS)
+    }
+
+    @Test
+    fun `MinGW feature checks link thread-local storage and the C++ runtime`() {
+        val project = gradleRunner.root.project("kmp-application")
+        val cmakeLists = gradleRunner.root.dir / "cmake/CMakeLists.txt"
+        cmakeLists.appendText(
+            """
+            
+            include(CheckCSourceCompiles)
+            include(CheckCXXSourceCompiles)
+            check_c_source_compiles("__thread int value; int main(void) { return value; }" HELLO_C_THREAD_LOCAL)
+            check_cxx_source_compiles(
+                "#include <mutex>
+                int main() { std::once_flag once; std::call_once(once, [] {}); }"
+                HELLO_CXX_CALL_ONCE
+            )
+            """.trimIndent(),
+        )
+
+        gradleRunner.build(":kmp-application:cmakeGenerateMingwX64")
+
+        val cache = project.buildDir / "intermediates/cmake/mingwX64/CMakeCache.txt"
+        assertThat(cache)
+            .content()
+            .contains("HELLO_C_THREAD_LOCAL:INTERNAL=1")
+            .contains("HELLO_CXX_CALL_ONCE:INTERNAL=1")
+    }
+
+    @Test
     fun `Linux executable links with compiler-driver options converted for the linker`() {
         val project = gradleRunner.root.project("kmp-application")
         val pkgConfigFile = gradleRunner.root.dir / "cmake/hello.pc"

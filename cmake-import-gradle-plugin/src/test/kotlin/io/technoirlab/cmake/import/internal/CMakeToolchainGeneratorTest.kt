@@ -7,7 +7,10 @@ import org.jetbrains.kotlin.konan.target.AppleConfigurables
 import org.jetbrains.kotlin.konan.target.Configurables
 import org.jetbrains.kotlin.konan.target.Family
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import org.jetbrains.kotlin.konan.target.MingwConfigurables
+import org.jetbrains.kotlin.konan.target.Msvc
 import org.jetbrains.kotlin.konan.target.TargetTriple
+import org.jetbrains.kotlin.konan.target.WindowsKit
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -258,6 +261,29 @@ class CMakeToolchainGeneratorTest {
     }
 
     @Test
+    fun `uses emulated TLS and its winpthread dependency for C and C++ when Kotlin Native does on MinGW`() {
+        val toolchain = generator.generate(FakeMingwConfigurables())
+
+        assertThat(toolchain.lineSequence().single { it.startsWith("set(CMAKE_C_FLAGS_INIT") }).contains(" -femulated-tls")
+        assertThat(toolchain.lineSequence().single { it.startsWith("set(CMAKE_CXX_FLAGS_INIT") }).contains(" -femulated-tls")
+        assertThat(toolchain).contains(
+            "add_link_options(" +
+                "[=[$<$<LINK_LANGUAGE:C,CXX>:-static-libgcc>]=] " +
+                "[=[$<$<LINK_LANGUAGE:C,CXX>:-Wl,--whole-archive,-l:libwinpthread.a,--no-whole-archive>]=] " +
+                "[=[$<$<LINK_LANGUAGE:CXX>:-static-libstdc++>]=])",
+        )
+    }
+
+    @Test
+    fun `keeps the default TLS model when Kotlin Native does not emulate TLS on MinGW`() {
+        val toolchain = generator.generate(FakeMingwConfigurables(clangFlags = listOf("-cc1", "-emit-obj")))
+
+        assertThat(toolchain)
+            .doesNotContain("-femulated-tls")
+            .doesNotContain("winpthread")
+    }
+
+    @Test
     fun `renders common and language-specific compiler driver link arguments`() {
         val toolchain = generator.generate(
             CMakeToolchain(
@@ -495,6 +521,7 @@ class CMakeToolchainGeneratorTest {
     private fun configurables(target: KonanTarget): Configurables = when {
         target.family.isAppleFamily -> FakeAppleConfigurables(target)
         target.family == Family.ANDROID -> FakeAndroidConfigurables(target)
+        target.family == Family.MINGW -> FakeMingwConfigurables()
         else -> FakeConfigurables(target)
     }
 
@@ -572,6 +599,14 @@ class CMakeToolchainGeneratorTest {
         llvmHome = llvmHome,
     ),
         AndroidConfigurables
+
+    private class FakeMingwConfigurables(
+        override val clangFlags: List<String> = listOf("-cc1", "-emit-obj", "-femulated-tls"),
+    ) : FakeConfigurables(KonanTarget.MINGW_X64),
+        MingwConfigurables {
+        override val windowsKit: WindowsKit = WindowsKit.DefaultPath
+        override val msvc: Msvc = Msvc.DefaultPath
+    }
 
     private companion object {
         val triples = mapOf(
