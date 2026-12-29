@@ -74,6 +74,10 @@ The generated toolchain reuses Kotlin/Native's prepared compiler, compiler argum
 target triple, sysroot, LLVM archiver, linker, and Apple or Android platform settings. This
 makes the CMake library use the same cross-compilation environment as the Kotlin/Native binary.
 
+On MinGW, that environment includes emulated thread-local storage (`-femulated-tls`) for C and C++. Prebuilt objects that the
+CMake project adds to its archive must use the same model if they share thread-local variables with it, including those of
+`libstdc++` that `std::call_once` uses.
+
 Kotlin/Native targets unavailable on the current host still have their CMake and cinterop
 tasks registered, but those tasks are skipped just like Kotlin's own target tasks. Projects
 that declare unavailable targets must opt in to ignore disabled targets:
