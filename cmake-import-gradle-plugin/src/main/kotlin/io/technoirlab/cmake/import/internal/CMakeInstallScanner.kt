@@ -32,7 +32,7 @@ internal class CMakeInstallScanner {
 
     private fun Path.isStaticArchive(): Boolean {
         val name = fileName.toString()
-        return STATIC_ARCHIVE_EXTENSIONS.any { name.endsWith(".$it") }
+        return STATIC_ARCHIVE_EXTENSIONS.any { name.endsWith(".$it") } && !name.endsWith(IMPORT_LIBRARY_SUFFIX, ignoreCase = true)
     }
 
     private fun Path.isPkgConfigFile(): Boolean {
@@ -41,6 +41,11 @@ internal class CMakeInstallScanner {
     }
 
     companion object {
+        /**
+         * Suffix that CMake gives MinGW import libraries, which refer to a DLL and contain none of its code.
+         */
+        private const val IMPORT_LIBRARY_SUFFIX = ".dll.a"
+
         const val INCLUDE_DIRECTORY_NAME = "include"
         const val LIBRARY_DIRECTORY_NAME = "lib"
         val STATIC_ARCHIVE_EXTENSIONS = setOf("a", "A", "lib", "LIB")
