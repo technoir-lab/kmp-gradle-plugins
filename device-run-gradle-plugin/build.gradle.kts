@@ -4,6 +4,7 @@ plugins {
 
 gradlePluginConfig {
     packageName = "io.technoirlab.device.run.gradle"
+    minJavaVersion = 25
 
     metadata {
         name = "Device Run Gradle plugin"

@@ -6,6 +6,7 @@ plugins {
 
 gradlePluginConfig {
     packageName = "io.technoirlab.openapi.kotlin.generator"
+    minJavaVersion = 25
 
     metadata {
         description = "OpenAPI Kotlin generator."
