@@ -19,9 +19,9 @@ internal class PkgConfigParser {
             PC_FILE_DIR_VARIABLE to Verbatim(directory.normalizedPathString()),
         )
         val fields = mutableMapOf<String, String>()
-        for (line in content.lineSequence()) {
-            if (line.isBlank() || line.startsWith('#')) continue
-            if (line.endsWith('\\')) return null
+        for (line in content.withoutComments().lineSequence().map(String::trim)) {
+            if (line.isEmpty()) continue
+            if (line.endsWithUnescapedBackslash()) return null
 
             val variableMatch = VARIABLE.matchEntire(line)
             if (variableMatch != null) {
@@ -37,6 +37,21 @@ internal class PkgConfigParser {
         }
         return PkgConfigMetadata(variables, fields)
     }
+
+    /**
+     * Removes each comment, which starts at a `#` that no backslash escapes, and unescapes each `\#` outside comments.
+     *
+     * As in pkgconf, an unescaped backslash at the end of a line continues a comment on the next line.
+     */
+    private fun String.withoutComments(): String = replace(ESCAPE_OR_COMMENT) { match ->
+        when {
+            match.value == "\\#" -> "#"
+            match.value.startsWith('#') -> ""
+            else -> match.value
+        }
+    }
+
+    private fun String.endsWithUnescapedBackslash(): Boolean = takeLastWhile { it == '\\' }.length % 2 == 1
 
     private fun Path.definedPrefix(): String? {
         if (!name.equals(PKG_CONFIG_DIRECTORY_NAME, ignoreCase = true)) return null
@@ -55,11 +70,10 @@ internal class PkgConfigParser {
 
         fun relocate(name: String, value: String): PkgConfigValuePart {
             if (name == PREFIX_VARIABLE) {
-                originalPrefix = value.trim().trimEnd('/')
+                originalPrefix = value.trimEnd('/')
                 return Verbatim(prefix)
             }
-            val trimmedValue = value.trim()
-            val subpath = trimmedValue.removePrefix(originalPrefix).takeIf { it != trimmedValue }
+            val subpath = value.removePrefix(originalPrefix).takeIf { it != value }
             return if (subpath != null && (subpath.isEmpty() || subpath.startsWith('/'))) {
                 Template("\${$PREFIX_VARIABLE}$subpath")
             } else {
@@ -73,7 +87,10 @@ internal class PkgConfigParser {
         const val PREFIX_VARIABLE = "prefix"
         const val PKG_CONFIG_DIRECTORY_NAME = "pkgconfig"
         val PREFIX_SUBDIRECTORY_NAMES = listOf("lib", "share")
-        val VARIABLE = Regex("([A-Za-z_][A-Za-z0-9_]*)=(.*)")
-        val FIELD = Regex("([A-Za-z][A-Za-z0-9.]*):[ \\t]*(.*)")
+        val VARIABLE = Regex("([A-Za-z_][A-Za-z0-9_]*)[ \\t]*=[ \\t]*(.*)")
+        val FIELD = Regex("([A-Za-z][A-Za-z0-9.]*)[ \\t]*:[ \\t]*(.*)")
+
+        // The quantifier is possessive because a greedy one overflows the stack on long comments.
+        val ESCAPE_OR_COMMENT = Regex("""\\.|#(?:\\\R|\\.|[^\r\n])*+""")
     }
 }
