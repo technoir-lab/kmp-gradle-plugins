@@ -4,6 +4,7 @@ plugins {
 
 gradlePluginConfig {
     packageName = "io.technoirlab.vfsoverlay"
+    minJavaVersion = 25
 
     buildFeatures {
         serialization = true

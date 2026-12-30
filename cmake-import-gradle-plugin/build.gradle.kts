@@ -4,6 +4,7 @@ plugins {
 
 gradlePluginConfig {
     packageName = "io.technoirlab.cmake.import"
+    minJavaVersion = 25
 
     buildFeatures {
         serialization = true
