@@ -6,6 +6,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.div
@@ -652,6 +654,200 @@ class PkgConfigLinkerOptionsResolverTest {
         val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
 
         assertThat(options).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\\", "\\ ", "\\ # vendored"])
+    fun `returns no options for variables that end with an unescaped backslash`(ending: String) {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            dependency_dir=/opt/dependency$$ending
+            Name: hello
+            Libs: -lhello -L${dependency_dir} -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).isEmpty()
+    }
+
+    @Test
+    fun `ignores comments after variables and fields`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            prefix=/usr/local # install prefix
+            libdir=${prefix}/lib
+            dependency_dir=/opt/dependency # vendored
+            Name: hello
+            Requires: # dependency
+            Libs: -L${libdir} -lhello -L${dependency_dir}/lib -lm # math library
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-L/opt/dependency/lib", "-lm")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\n", "\r\n"])
+    fun `ignores lines that continue comments`(lineBreak: String) {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            """
+            # Previous options: \
+            Libs: -lhello -lold \
+            Libs.private: -lold
+            Name: hello
+            Libs: -lhello -lm # previously: \
+            Libs.private: -lold
+            """.trimIndent().replace("\n", lineBreak),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-lm")
+    }
+
+    @Test
+    fun `does not continue comments that end with an escaped backslash`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            """
+            Name: hello
+            Libs: -lhello -lm # previously: C:\\hello\\
+            Libs.private: -ldl
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-lm", "-ldl")
+    }
+
+    @Test
+    fun `ignores a comment that ends the file with a backslash`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            """
+            Name: hello
+            Libs: -lhello -lm # previously: \
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-lm")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\u0085", "\u2028", "\u2029"])
+    fun `ignores comments that contain Unicode line separators`(separator: String) {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            """
+            # Previously:${separator}Libs.private: -lold
+            Name: hello
+            Libs: -lhello -lm # previously:$separator-lold
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-lm")
+    }
+
+    @Test
+    fun `keeps escaped number signs`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            dependency_dir=/opt/dependency\#1
+            Name: hello
+            Libs: -lhello -L${dependency_dir}/lib '-L/opt/other\#2/lib' -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-L/opt/dependency#1/lib", "-L/opt/other#2/lib", "-lm")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\\\\", "\\\\ ", "\\\\ # vendored"])
+    fun `keeps escaped backslashes at the end of variables`(ending: String) {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            dependency_dir=/opt/dependency$$ending
+            Name: hello
+            Libs: -lhello -L${dependency_dir} -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-L/opt/dependency\\", "-lm")
+    }
+
+    @Test
+    fun `ignores trailing whitespace in variables`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            dependency_dir=/opt/dependency$${" \t"}
+            Name: hello
+            Libs: -lhello -L${dependency_dir}/lib -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-L/opt/dependency/lib", "-lm")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [" =", "= ", "\t=\t"])
+    fun `ignores whitespace around variable separators`(separator: String) {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            prefix$$separator/configured/hello
+            private_libdir$$separator/configured/hello/lib/private
+            dependency_dir$$separator/opt/dependency
+            Name: hello
+            Libs: -lhello -L${private_libdir} -Wl,-rpath,${dependency_dir}/lib -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly(
+            "-L${installDirectory.normalizedPathString()}/lib/private",
+            "-rpath",
+            "/opt/dependency/lib",
+            "-lm",
+        )
+    }
+
+    @Test
+    fun `accepts indented lines and whitespace before field separators`() {
+        val pkgConfigFile = pkgConfigFile(
+            "hello.pc",
+            $$"""
+            Name : hello
+              # dependencies
+              dependency_dir=/opt/dependency
+              Libs : -lhello -L${dependency_dir}/lib -lm
+            """.trimIndent(),
+        )
+
+        val options = resolver.resolve(archive("libhello.a"), listOf(pkgConfigFile), LinkerKind.GNU)
+
+        assertThat(options).containsExactly("-L/opt/dependency/lib", "-lm")
     }
 
     @Suppress("ktlint:standard:function-signature")
